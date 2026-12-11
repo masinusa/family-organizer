@@ -274,6 +274,11 @@ don't rewrite — newest entry last in each section.
   match markup, not a bare class name: `layout.eta` inlines all the CSS, so
   `/santa-table/` matches the stylesheet on every page. Assert on
   `class="santa-table"` or `name="to:`.
+- Tree connectors overlap: every sibling's elbow runs along the same bus
+  from the parents' anchor, so restyling one path (the hover highlight)
+  can be painted over by a later, unstyled sibling path. SVG has no
+  z-index — the highlight script moves lit paths to the end of the
+  `<svg>` so they paint last.
 
 ## Decisions
 

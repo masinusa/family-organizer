@@ -29,6 +29,11 @@ export interface PersonCard {
    */
   rightInset: number;
   anchorRight: boolean;
+  /**
+   * Everyone this person is directly tied to on the tree — parents,
+   * children and connections — so hovering the card can light them up.
+   */
+  relatedIds: string[];
 }
 
 export interface TreeConnector {
@@ -40,6 +45,14 @@ export interface TreeConnector {
    * PersonDoc.connectionIds for why it carries no label or symbol.
    */
   kind: "parent" | "connection";
+  /**
+   * Whose relationship this line draws. Hovering any of them lights it
+   * up. A parent bundle's shared pieces (the drops and the bus) belong to
+   * the whole bundle, so the highlight runs unbroken from a child to every
+   * parent; each child's own elbow belongs only to that child and the
+   * parents, so hovering one sibling doesn't light the others.
+   */
+  people: string[];
 }
 
 export interface TreeLayout {
@@ -344,8 +357,24 @@ export function buildTreeLayout(people: PersonDoc[]): TreeLayout {
       // room to grow left instead, so a lone card never gets pushed
       // negative.
       anchorRight: rightInset < growth && x >= growth,
+      relatedIds: [],
     };
   });
+
+  const present = new Set(people.map((p) => p.id));
+  const related = new Map(people.map((p) => [p.id, new Set<string>()]));
+  for (const person of people) {
+    for (const otherId of [...person.parentIds, ...person.connectionIds]) {
+      // A parent or connection id can point at someone since deleted;
+      // there's no card for them to light, so leave them out.
+      if (!present.has(otherId)) continue;
+      related.get(person.id)!.add(otherId);
+      related.get(otherId)!.add(person.id);
+    }
+  }
+  for (const card of cards) {
+    card.relatedIds = [...related.get(card.person.id)!];
+  }
 
   const cardById = new Map(cards.map((c) => [c.person.id, c]));
   const connectors: TreeConnector[] = [];
@@ -363,6 +392,7 @@ export function buildTreeLayout(people: PersonDoc[]): TreeLayout {
       connectors.push({
         d: `M ${left.x + CARD_WIDTH} ${left.y + CARD_HEIGHT / 2} L ${right.x} ${right.y + CARD_HEIGHT / 2}`,
         kind: "connection",
+        people: [left.person.id, right.person.id],
       });
     }
   }
@@ -386,17 +416,20 @@ export function buildTreeLayout(people: PersonDoc[]): TreeLayout {
     const parentBottom = Math.max(...parentCards.map((c) => c.y)) + CARD_HEIGHT;
     const busY = parentBottom + ROW_GAP / 2;
     const anchorX = (Math.min(...parentCenters) + Math.max(...parentCenters)) / 2;
+    const parentIds = parentCards.map((c) => c.person.id);
+    const bundle = [...parentIds, ...children.map((c) => c.person.id)];
 
     // Each parent drops onto the bus at its own x...
     for (const p of parentCards) {
       const px = p.x + CARD_WIDTH / 2;
-      connectors.push({ d: `M ${px} ${p.y + CARD_HEIGHT} L ${px} ${busY}`, kind: "parent" });
+      connectors.push({ d: `M ${px} ${p.y + CARD_HEIGHT} L ${px} ${busY}`, kind: "parent", people: bundle });
     }
     // ...joined along the bus when there's more than one of them.
     if (parentCards.length > 1) {
       connectors.push({
         d: `M ${Math.min(...parentCenters)} ${busY} L ${Math.max(...parentCenters)} ${busY}`,
         kind: "parent",
+        people: bundle,
       });
     }
 
@@ -404,6 +437,7 @@ export function buildTreeLayout(people: PersonDoc[]): TreeLayout {
       connectors.push({
         d: childElbow(anchorX, busY, c.x + CARD_WIDTH / 2, c.y),
         kind: "parent",
+        people: [c.person.id, ...parentIds],
       });
     }
   }

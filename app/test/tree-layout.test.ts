@@ -126,7 +126,48 @@ test("a connection is one plain horizontal line between the two cards", () => {
   // Straight across the gap between the two cards, at their shared
   // mid-height, with nothing drawn on it.
   assert.equal(connections[0]!.d, `M ${a.x + CARD_WIDTH} ${midY} L ${b.x} ${midY}`);
-  assert.deepEqual(Object.keys(connections[0]!).sort(), ["d", "kind"]);
+  // Nothing drawn on it: besides its path, a connection only records
+  // what it is and whose it is (for the hover highlight).
+  assert.deepEqual(Object.keys(connections[0]!).sort(), ["d", "kind", "people"]);
+  assert.deepEqual(connections[0]!.people, ["a", "b"]);
+});
+
+test("hovering a child lights the path to every parent but not a sibling's elbow", () => {
+  const people = [
+    makePerson({ id: "m", name: "M", connectionIds: ["f"] }),
+    makePerson({ id: "f", name: "F", connectionIds: ["m"] }),
+    makePerson({ id: "a", name: "A", parentIds: ["m", "f"] }),
+    makePerson({ id: "b", name: "B", parentIds: ["m", "f"] }),
+  ];
+  const layout = buildTreeLayout(people);
+  const litFor = (id: string) => layout.connectors.filter((c) => c.people.includes(id));
+
+  // Child A: both parent drops, the bus, and its own elbow — not B's.
+  const forA = litFor("a");
+  assert.equal(forA.length, 4);
+  assert.equal(forA.filter((c) => c.kind === "connection").length, 0);
+  const bCard = findCard(layout, "b");
+  assert.ok(forA.every((c) => !c.d.endsWith(`${bCard.x + CARD_WIDTH / 2} ${bCard.y}`)));
+
+  // A parent lights the whole bundle plus their connection line.
+  assert.equal(litFor("m").length, layout.connectors.length);
+});
+
+test("each card knows its parents, children and connections, and nobody else", () => {
+  const people = [
+    makePerson({ id: "g", name: "Grandparent" }),
+    makePerson({ id: "p", name: "Parent", parentIds: ["g"], connectionIds: ["s"] }),
+    makePerson({ id: "s", name: "Spouse", connectionIds: ["p"] }),
+    makePerson({ id: "c", name: "Child", parentIds: ["p", "s", "gone"] }),
+  ];
+  const layout = buildTreeLayout(people);
+  const relatedOf = (id: string) => [...findCard(layout, id).relatedIds].sort();
+
+  assert.deepEqual(relatedOf("g"), ["p"]);
+  assert.deepEqual(relatedOf("p"), ["c", "g", "s"]);
+  assert.deepEqual(relatedOf("s"), ["c", "p"]);
+  // A dangling parent id has no card to light, so it's left out.
+  assert.deepEqual(relatedOf("c"), ["p", "s"]);
 });
 
 test("a child offset from its parent gets a rounded elbow, not a hard corner", () => {

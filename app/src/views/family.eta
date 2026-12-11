@@ -16,13 +16,15 @@
   >
     <svg class="tree-svg" width="<%= it.layout.width %>" height="<%= it.layout.height %>" aria-hidden="true">
       <% it.layout.connectors.forEach(function (line) { %>
-      <path class="tree-line" d="<%= line.d %>" />
+      <path class="tree-line" d="<%= line.d %>" data-people="<%= line.people.join(" ") %>" />
       <% }) %>
     </svg>
     <% it.cards.forEach(function (card) { %>
     <a
       class="person-card<%= card.isYou ? " is-you" : "" %><%= card.anchorRight ? " anchor-right" : "" %>"
       href="/family/<%= card.person.id %>"
+      data-person="<%= card.person.id %>"
+      data-related="<%= card.relatedIds.join(" ") %>"
       style="<%= card.anchorRight ? "right: " + card.rightInset : "left: " + card.x %>px; top: <%= card.y %>px;"
     >
       <%~ include("./_persona-avatar", { persona: card.persona, size: "md" }) %>
@@ -51,6 +53,56 @@
     <% }) %>
   </div>
 </div>
+<script>
+  /* Hovering (or tabbing to) a card traces that person's relationships:
+     the lines that join them to parents, children and connections light
+     up, and so do those people's cards. Everything else fades back. */
+  (function () {
+    var canvas = document.querySelector(".tree-canvas");
+    var svg = canvas.querySelector(".tree-svg");
+    var lines = canvas.querySelectorAll(".tree-line");
+    var cards = canvas.querySelectorAll(".person-card");
+
+    function light(card) {
+      var id = card.getAttribute("data-person");
+      var related = card.getAttribute("data-related").split(" ");
+      canvas.classList.add("is-tracing");
+      lines.forEach(function (line) {
+        var lit = line.getAttribute("data-people").split(" ").indexOf(id) !== -1;
+        line.classList.toggle("is-lit", lit);
+        /* Siblings' elbows overlap along the bus, so a lit line is moved
+           to the end of the SVG to paint over any unlit one it shares. */
+        if (lit) {
+          svg.appendChild(line);
+        }
+      });
+      cards.forEach(function (other) {
+        other.classList.toggle("is-related", related.indexOf(other.getAttribute("data-person")) !== -1);
+      });
+    }
+
+    function clear() {
+      canvas.classList.remove("is-tracing");
+      lines.forEach(function (line) {
+        line.classList.remove("is-lit");
+      });
+      cards.forEach(function (other) {
+        other.classList.remove("is-related");
+      });
+    }
+
+    cards.forEach(function (card) {
+      card.addEventListener("mouseenter", function () {
+        light(card);
+      });
+      card.addEventListener("focus", function () {
+        light(card);
+      });
+      card.addEventListener("mouseleave", clear);
+      card.addEventListener("blur", clear);
+    });
+  })();
+</script>
 <% } %>
 <% if (it.isAdmin) { %>
 <p class="tree-admin-links">
