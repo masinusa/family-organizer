@@ -606,6 +606,25 @@ don't rewrite — newest entry last in each section.
   the http(s) check and the mailbox linkifier's trailing-punctuation rule.
   `wishlistText` is the inverse, and a test checks that the round trip
   changes nothing, so re-saving an untouched list is a no-op.
+- Secret Santa takes **anyone on the family tree, with or without an
+  account**. An earlier rule offered only people who could sign in, which
+  left 14 of 23 people — the young, and anyone who never set up an email —
+  unable to be in the draw at all. A friend still needs an account and the
+  Christmas opt-in, because a friend is off-tree and only here for what
+  they were invited to.
+- Someone in an exchange who can't sign in takes part **offline**: they are
+  drawn like anyone else, and the admin passes the assignment on by hand
+  (the page names who still needs telling, once names are drawn). Both of
+  their anonymous threads are dropped rather than rendered empty, and their
+  Santa is told there's no wish list, so nothing on the page is a box that
+  posts into a void. `postNote` applies the same reachability rule as the
+  page, so a hand-posted form can't write to someone who could never read it.
+- The offline hint deliberately **doesn't name an admin to ask instead**.
+  With one admin, a hint that named them everywhere except on the page of
+  the person they're buying for would single them out as that person's
+  Santa — the absence leaks what the presence doesn't. Generic wording
+  ("whoever's running Secret Santa") has no such inference.
+
 - Anonymity is tested by rendering, not by reading the template:
   `test/christmas-routes.test.ts` spins up the real router on a port, renders
   every participant's page, and asserts their Santa's **name** appears

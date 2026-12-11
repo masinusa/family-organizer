@@ -86,16 +86,36 @@ function mine(req: Request, exchange: SecretSantaDoc) {
 }
 
 /**
- * Who can be put in an exchange: family with an account, and friends with
- * an account who have Christmas switched on (`audience`). Anyone already
- * in it stays offered even if they no longer qualify, so saving the picker
- * never drops somebody nobody unticked.
+ * Who can be put in an exchange: anyone on the family tree, account or
+ * not, plus friends with an account who have Christmas switched on.
+ *
+ * Family needs no account because plenty of the tree has no email — the
+ * young, and anyone who just never set one up. They take part offline:
+ * see `offline` below. A friend still needs an account and the opt-in,
+ * since a friend is off-tree and only here for what they were invited to.
+ *
+ * Anyone already in it stays offered even if they no longer qualify, so
+ * saving the picker never drops somebody nobody unticked.
  */
 function eligible(req: Request, exchange: SecretSantaDoc): Persona[] {
-  const audience = req.personas!.audience("christmas");
-  const offered = new Set(audience.map((p) => p.personId));
-  const current = exchange.participantIds.filter((id) => !offered.has(id)).map((id) => personaFor(req, id));
-  return [...audience, ...current].sort(byName);
+  const directory = req.personas!;
+  const offered = [
+    ...directory.all(),
+    ...directory.audience("christmas").filter((p) => p.circle === "friend"),
+  ];
+  const known = new Set(offered.map((p) => p.personId));
+  const current = exchange.participantIds.filter((id) => !known.has(id)).map((id) => personaFor(req, id));
+  return [...offered, ...current].sort(byName);
+}
+
+/**
+ * Someone in the exchange who can't sign in, so nothing they'd have to
+ * type can ever arrive: no wish list, and no answer to a note. Their
+ * Santa is told so rather than being left writing into a void, and the
+ * admin running it passes the assignment on by hand.
+ */
+function offline(persona: Persona): boolean {
+  return persona.role === null;
 }
 
 /** 404, not 403, for an exchange you can't see: no confirming it exists. */
@@ -125,13 +145,20 @@ interface Notice {
  * them (as recipient). Each message comes out as "mine or not" plus text
  * and time, and nothing else, so the recipient's side has nothing in it
  * that could name their Santa. null means there's no one on the other end
- * yet (names not drawn).
+ * yet (names not drawn), or nobody who could ever read it: a side whose
+ * person can't sign in is dropped, so neither thread is a box that posts
+ * into nowhere.
  */
 async function threads(req: Request, exchange: SecretSantaDoc) {
   const me = myId(req);
   if (!isParticipant(exchange, me)) return { asSanta: null, asRecipient: null };
-  const recipientId = recipientOf(exchange, me);
-  const santaId = santaOf(exchange, me);
+  const reachable = (id: string | null) => (id && !offline(personaFor(req, id)) ? id : null);
+  const recipientId = reachable(recipientOf(exchange, me));
+  // Dropping an offline Santa's side gives nothing away: a recipient is
+  // never told who theirs is either way, only that there's nowhere to
+  // write. Naming the admin to ask instead would be worse — with one
+  // admin, the hint going missing would single them out as your Santa.
+  const santaId = reachable(santaOf(exchange, me));
   const shape = (messages: SantaMessage[], mySide: SantaMessage["from"]) =>
     messages.map((m) => ({ mine: m.from === mySide, text: m.text, at: m.at.toLocaleString() }));
   const [toRecipient, fromSanta] = await Promise.all([
@@ -152,6 +179,8 @@ async function threads(req: Request, exchange: SecretSantaDoc) {
 async function wishlists(req: Request, exchange: SecretSantaDoc, notice: Notice) {
   if (!isParticipant(exchange, myId(req))) return { myWishlist: null, theirWishlist: null };
   const recipientId = recipientOf(exchange, myId(req));
+  // An offline recipient has no list and never will; the page says so
+  // rather than showing an empty one they might yet fill in.
   const [own, theirs] = await Promise.all([
     secretSantaRepo.getWishlist(exchange.year, myId(req)),
     recipientId ? secretSantaRepo.getWishlist(exchange.year, recipientId) : Promise.resolve(null),
@@ -182,6 +211,7 @@ async function renderExchange(req: Request, exchange: SecretSantaDoc, notice: No
   const showAll = admin && (notice.showAll ?? req.query.all === "1");
   const participants = exchange.participantIds.map((id) => personaFor(req, id)).sort(byName);
   const assignments = notice.draft ?? exchange.assignments;
+  const own = mine(req, exchange);
 
   return render("secret-santa", {
     ...chrome(req, "christmas"),
@@ -189,7 +219,9 @@ async function renderExchange(req: Request, exchange: SecretSantaDoc, notice: No
     values: { budget: exchange.budget ?? "", exchangeDate: exchange.exchangeDate ?? "" },
     participantIds: exchange.participantIds,
     participants,
-    ...mine(req, exchange),
+    ...own,
+    /** Their Santa is told there's no list and nowhere to ask. */
+    recipientOffline: own.recipient !== null && offline(own.recipient),
     ...(await wishlists(req, exchange, notice)),
     ...(await threads(req, exchange)),
     maxIdeas: MAX_ITEMS,
@@ -197,6 +229,8 @@ async function renderExchange(req: Request, exchange: SecretSantaDoc, notice: No
     showAll,
     // Everything below is admin-only, and the table only with the list open.
     roster: admin ? eligible(req, exchange) : [],
+    // Who the admin has to pass an assignment on to by hand.
+    offlineParticipants: admin ? participants.filter(offline) : [],
     unassigned: admin ? unassignedIds(exchange).map((id) => personaFor(req, id)) : [],
     assignments: showAll ? assignments : {},
     warnings: showAll ? await ruleWarnings(req, exchange, assignments) : [],
@@ -285,11 +319,15 @@ christmasRouter.post("/christmas/secret-santa/:year/participants", requireAdmin,
     const exchange = await loadVisible(req, res);
     if (!exchange) return;
     const ids = parseIds(req.body.participantIds);
-    // Same rule as the picker, so a hand-posted id can't add somebody who
-    // can't sign in, or a friend without Christmas switched on.
+    // Same rule as the picker, so a hand-posted id can't add somebody off
+    // the tree, or a friend without Christmas switched on.
     const allowed = new Set(eligible(req, exchange).map((p) => p.personId));
     if (!ids.every((id) => allowed.has(id))) {
-      res.status(400).send(await renderExchange(req, exchange, { error: "Only people who can sign in can take part." }));
+      res.status(400).send(
+        await renderExchange(req, exchange, {
+          error: "Only family, and friends with Christmas switched on, can take part.",
+        }),
+      );
       return;
     }
     await secretSantaRepo.setParticipants(exchange.year, ids);
@@ -383,7 +421,9 @@ async function postNote(
   if (!exchange) return;
   const me = myId(req);
   const other = side === "santa" ? recipientOf(exchange, me) : santaOf(exchange, me);
-  if (!isParticipant(exchange, me) || !other) {
+  // Same reachability rule as `threads`, so a hand-posted form can't
+  // write a note to somebody who could never open it.
+  if (!isParticipant(exchange, me) || !other || offline(personaFor(req, other))) {
     res.status(404).send("Not found");
     return;
   }

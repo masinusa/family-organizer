@@ -211,6 +211,20 @@ test("no participant's page names their Santa, anywhere in it", async (t) => {
   }
 });
 
+test("nor when somebody in it can't sign in", async (t) => {
+  stubRepo(t);
+  // Same sweep over the offline arrangement (see withOffline below): an
+  // offline person is named on their Santa's page as the recipient, which
+  // is exactly where a careless "they can't sign in" note could leak them
+  // onto their own Santa's page instead.
+  t.mock.method(secretSantaRepo, "getExchange", async (year: number) => (year === 2026 ? withOffline : null));
+  // Non-admins only, as above: an admin's page lists the whole roster.
+  for (const [viewer, santaName] of Object.entries({ bea: "Ada Admin", cal: "Nan Nomail" })) {
+    const { html } = await get(viewer, "/christmas/secret-santa/2026");
+    assert.ok(!html.includes(santaName), `${viewer}'s page mentions ${santaName}`);
+  }
+});
+
 test("the recipient sees their Santa's notes as from 'Your Secret Santa'", async (t) => {
   stubRepo(t);
   const { html } = await get("rae", "/christmas/secret-santa/2026");
@@ -259,23 +273,76 @@ function offered(html: string): string[] {
   return [...html.matchAll(/name="participantIds"\s+value="([^"]+)"/g)].map((m) => m[1]!).sort();
 }
 
-test("the participant picker offers accounts: family, and friends with Christmas on", async (t) => {
+test("the participant picker offers all family, and friends with Christmas on", async (t) => {
   stubRepo(t);
   const { html } = await get("ada", "/christmas/secret-santa/2026");
+  // Nan has no account and is still offered: family needs no sign-in.
   // Rae isn't opted in, but she's already in it, so she stays offered.
-  assert.deepEqual(offered(html), ["ada", "bea", "cal", "lou", "mo", "rae"]);
+  assert.deepEqual(offered(html), ["ada", "bea", "cal", "lou", "mo", "nan", "rae"]);
+  // Kit is a friend without Christmas switched on, and isn't in it.
+  assert.ok(!offered(html).includes("kit"));
 });
 
-test("saving participants refuses anyone the picker wouldn't offer", async (t) => {
+test("saving participants takes family without an account, and refuses an un-opted friend", async (t) => {
   stubRepo(t);
   const saved = t.mock.method(secretSantaRepo, "setParticipants", async () => {});
-  for (const outsider of ["nan", "kit"]) {
-    const res = await request("ada", "/christmas/secret-santa/2026/participants", { participantIds: outsider });
-    assert.equal(res.status, 400, outsider);
-  }
+
+  const refused = await request("ada", "/christmas/secret-santa/2026/participants", { participantIds: "kit" });
+  assert.equal(refused.status, 400);
   assert.equal(saved.mock.callCount(), 0);
 
-  const ok = await request("ada", "/christmas/secret-santa/2026/participants", { participantIds: "lou" });
+  const ok = await request("ada", "/christmas/secret-santa/2026/participants", { participantIds: "nan" });
   assert.equal(ok.status, 302);
-  assert.deepEqual(saved.mock.calls[0]!.arguments, [2026, ["lou"]]);
+  assert.deepEqual(saved.mock.calls[0]!.arguments, [2026, ["nan"]]);
+});
+
+/* ------------------------ taking part offline ----------------------- */
+
+/**
+ * Nan has no account. Bea buys for Nan (an offline recipient), and Nan
+ * buys for Cal (an offline Santa) — deliberately not a mutual pair, so
+ * "Nan's name is on this page" can only mean one of the two.
+ */
+const withOffline: SecretSantaDoc = {
+  ...exchange,
+  participantIds: ["ada", "bea", "cal", "nan"],
+  assignments: { ada: "bea", bea: "nan", cal: "ada", nan: "cal" },
+};
+
+function stubOffline(t: { mock: { method: Function } }) {
+  const stubs = stubRepo(t);
+  t.mock.method(secretSantaRepo, "getExchange", async (year: number) => (year === 2026 ? withOffline : null));
+  return stubs;
+}
+
+test("buying for someone who can't sign in says so instead of offering a dead end", async (t) => {
+  stubOffline(t);
+  const { html } = await get("bea", "/christmas/secret-santa/2026");
+  assert.match(html, /Nan Nomail/);
+  assert.match(html, /can't sign in/);
+  // No wish list to read and nowhere to write: the form is gone, not empty.
+  assert.doesNotMatch(html, /ask-recipient/);
+});
+
+test("a note to someone who can't sign in is refused even if hand-posted", async (t) => {
+  const { sent } = stubOffline(t);
+  const res = await request("bea", "/christmas/secret-santa/2026/ask-recipient", { text: "What size?" });
+  assert.equal(res.status, 404);
+  assert.equal(sent.mock.callCount(), 0);
+});
+
+test("whoever an offline person is buying for gets no reply box for them", async (t) => {
+  const { sent } = stubOffline(t);
+  // Nan is Cal's Santa and can never write, so Cal has no recipient side.
+  const { html } = await get("cal", "/christmas/secret-santa/2026");
+  assert.doesNotMatch(html, /reply-santa/);
+  assert.equal((await request("cal", "/christmas/secret-santa/2026/reply-santa", { text: "hi" })).status, 404);
+  assert.equal(sent.mock.callCount(), 0);
+});
+
+
+test("the admin is reminded to pass on an offline participant's assignment", async (t) => {
+  stubOffline(t);
+  const { html } = await get("ada", "/christmas/secret-santa/2026");
+  assert.match(html, /Nan Nomail[\s\S]*?can't sign in, so they won't see who they're buying for/);
 });
