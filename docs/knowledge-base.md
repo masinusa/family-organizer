@@ -630,6 +630,33 @@ don't rewrite — newest entry last in each section.
   Santa — the absence leaks what the presence doesn't. Generic wording
   ("whoever's running Secret Santa") has no such inference.
 
+- The hand-edit table checks itself **as it's edited**, not only on save:
+  `assignmentProblems` in `lib/secret-santa.ts` returns every problem by
+  person (duplicates and who picked them, who nobody is buying for, who
+  has nobody, self-picks, picks who left), and `assignmentError` is that
+  same function reduced to one sentence — so what blocks a save and what
+  the table warns about can't drift apart. An untouched table is every
+  problem at once, twice over, so it collapses to a single sentence.
+- Those sentences are built **twice**: `assignmentIssues` in
+  `routes/christmas.ts` for the server render, and again in the table's
+  own script for live re-checks as the selects change. That duplication is
+  deliberate (the wording has to exist wherever the list is rebuilt) and
+  guarded from both ends: a route test asserts the server's exact
+  sentences, and another asserts the script contains the same phrases, so
+  rewording either side alone fails. The script is also compiled with
+  `new Function` in a test, because a typo in it would otherwise break the
+  whole thing silently in a page no test opens in a browser.
+- The script deliberately doesn't handle self-picks or picks of somebody
+  who left: a `<select>` omits its own giver and offers only participants,
+  so neither can be produced by editing. Both arrive only from a
+  hand-posted save, which the server rejects and re-renders with those
+  sentences included.
+- Asserting on `class="santa-issues"` and not `santa-issues`, for the same
+  reason as `santa-table`: the class is in the stylesheet on every page,
+  and the live script's source carries the warning wording too, so a bare
+  `match` on the whole page proves nothing. The route tests pull out the
+  rendered `<div class="santa-issues">` block first.
+
 - Anonymity is tested by rendering, not by reading the template:
   `test/christmas-routes.test.ts` spins up the real router on a port, renders
   every participant's page, and asserts their Santa's **name** appears

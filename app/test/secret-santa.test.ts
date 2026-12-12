@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   assignmentError,
+  assignmentProblems,
   brokenRules,
   drawAssignments,
   drawExclusions,
@@ -95,6 +96,31 @@ test("a hand edit must still be a whole draw", () => {
   assert.match(assignmentError(four, { a: "a", b: "c", c: "d", d: "b" })!, /themselves/);
   assert.match(assignmentError(four, { a: "b", b: "c", c: "b", d: "a" })!, /same person/);
   assert.match(assignmentError(four, { a: "b", b: "c", c: "d", d: "x" })!, /in the exchange/);
+});
+
+test("every problem with a hand edit is reported, not just the first", () => {
+  const four = ["a", "b", "c", "d"];
+  // b is picked by both a and c; nobody picks d; d picks nobody.
+  const problems = assignmentProblems(four, { a: "b", b: "c", c: "b" });
+  assert.deepEqual(problems.duplicates, [{ receiverId: "b", giverIds: ["a", "c"] }]);
+  assert.deepEqual(problems.unchosen, ["a", "d"]);
+  assert.deepEqual(problems.empty, ["d"]);
+  assert.deepEqual(problems.self, []);
+  assert.deepEqual(problems.outside, []);
+});
+
+test("a whole draw has no problems at all", () => {
+  const problems = assignmentProblems(["a", "b", "c"], { a: "b", b: "c", c: "a" });
+  assert.deepEqual(problems, { duplicates: [], unchosen: [], empty: [], self: [], outside: [] });
+});
+
+test("picking yourself, or somebody who left, is reported per person", () => {
+  const problems = assignmentProblems(["a", "b", "c"], { a: "a", b: "gone", c: "b" });
+  assert.deepEqual(problems.self, ["a"]);
+  assert.deepEqual(problems.outside, ["b"]);
+  // A pair left behind by somebody who's no longer in can't make anyone
+  // in it look duplicated.
+  assert.deepEqual(assignmentProblems(["a", "b"], { a: "b", b: "a", gone: "b" }).duplicates, []);
 });
 
 test("the table only reads participants' rows", () => {

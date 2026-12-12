@@ -93,24 +93,70 @@ export function drawExclusions(
 }
 
 /**
+ * Everything wrong with a set of assignments, by person, rather than the
+ * first thing wrong with it. The hand-edit table shows all of these at
+ * once while you're editing — being told about one duplicate at a time,
+ * on save, is no way to fix a list of twenty.
+ *
+ * `assignmentError` below is the same check reduced to a single sentence,
+ * so what blocks a save and what the table warns about can't drift apart.
+ */
+export interface AssignmentProblems {
+  /** Picked by more than one giver, and by whom. */
+  duplicates: Array<{ receiverId: string; giverIds: string[] }>;
+  /** In the exchange, but nobody is buying for them. */
+  unchosen: string[];
+  /** In the exchange, but hasn't got anybody to buy for. */
+  empty: string[];
+  /** Picked themselves. */
+  self: string[];
+  /** Picked somebody who isn't taking part. */
+  outside: string[];
+}
+
+export function assignmentProblems(
+  participantIds: string[],
+  assignments: Record<string, string>,
+): AssignmentProblems {
+  const inExchange = new Set(participantIds);
+  // Only participants' own picks count, so a stale pair left over from
+  // somebody who has since left can't be reported as a problem with
+  // people who are still in.
+  const givers = participantIds.filter((id) => assignments[id]);
+
+  const chosenBy = new Map<string, string[]>();
+  for (const giver of givers) {
+    const receiver = assignments[giver]!;
+    if (!chosenBy.has(receiver)) chosenBy.set(receiver, []);
+    chosenBy.get(receiver)!.push(giver);
+  }
+
+  return {
+    duplicates: participantIds
+      .filter((id) => (chosenBy.get(id)?.length ?? 0) > 1)
+      .map((receiverId) => ({ receiverId, giverIds: chosenBy.get(receiverId)! })),
+    unchosen: participantIds.filter((id) => !chosenBy.has(id)),
+    empty: participantIds.filter((id) => !assignments[id]),
+    self: givers.filter((id) => assignments[id] === id),
+    outside: givers.filter((id) => assignments[id] !== id && !inExchange.has(assignments[id]!)),
+  };
+}
+
+/**
  * A saved set of assignments has to be a whole draw: every participant
  * gives exactly once and receives exactly once, and nobody has themselves.
  * Returns the reason it isn't, or null.
+ *
+ * `unchosen` needs no sentence of its own: with every giver assigned and
+ * nobody picked twice, everyone is picked — so it only ever shows up
+ * alongside a problem already named here.
  */
 export function assignmentError(participantIds: string[], assignments: Record<string, string>): string | null {
-  const inExchange = new Set(participantIds);
-  const givers = Object.keys(assignments);
-  if (givers.length !== participantIds.length || !participantIds.every((id) => id in assignments)) {
-    return "Everyone needs somebody to buy for.";
-  }
-  const receivers = new Set<string>();
-  for (const giver of givers) {
-    const receiver = assignments[giver]!;
-    if (!inExchange.has(receiver)) return "Everyone has to buy for somebody in the exchange.";
-    if (receiver === giver) return "Nobody can buy for themselves.";
-    if (receivers.has(receiver)) return "Two people are buying for the same person.";
-    receivers.add(receiver);
-  }
+  const problems = assignmentProblems(participantIds, assignments);
+  if (problems.empty.length > 0) return "Everyone needs somebody to buy for.";
+  if (problems.outside.length > 0) return "Everyone has to buy for somebody in the exchange.";
+  if (problems.self.length > 0) return "Nobody can buy for themselves.";
+  if (problems.duplicates.length > 0) return "Two people are buying for the same person.";
   return null;
 }
 

@@ -4,6 +4,7 @@ import type { Persona } from "../lib/persona.js";
 import { render } from "../lib/render.js";
 import {
   assignmentError,
+  assignmentProblems,
   brokenRules,
   drawAssignments,
   drawExclusions,
@@ -206,6 +207,36 @@ async function ruleWarnings(req: Request, exchange: SecretSantaDoc, assignments:
   });
 }
 
+/**
+ * Everything wrong with the open table, named. Separate from
+ * `ruleWarnings`: those are pairs an admin may well have chosen on
+ * purpose, while these are a list that isn't a draw yet and can't be
+ * saved. The same sentences are rebuilt in the browser as the selects
+ * change (see the script in views/secret-santa.eta) — change one and you
+ * must change the other.
+ */
+function assignmentIssues(req: Request, exchange: SecretSantaDoc, assignments: Record<string, string>): string[] {
+  const name = (id: string) => personaFor(req, id).name;
+  const list = (ids: string[]) =>
+    `${ids.slice(0, -1).map(name).join(", ")} and ${name(ids[ids.length - 1]!)}`;
+
+  const problems = assignmentProblems(exchange.participantIds, assignments);
+  // An untouched table is every one of these at once, twice over. Saying
+  // so once is the useful version of that.
+  if (problems.empty.length === exchange.participantIds.length) {
+    return exchange.participantIds.length > 0 ? ["Nobody's been given anybody to buy for yet."] : [];
+  }
+  return [
+    ...problems.duplicates.map(
+      (d) => `${list(d.giverIds)} are ${d.giverIds.length === 2 ? "both" : "all"} buying for ${name(d.receiverId)}.`,
+    ),
+    ...problems.unchosen.map((id) => `Nobody is buying for ${name(id)}.`),
+    ...problems.empty.map((id) => `${name(id)} hasn't got anybody to buy for.`),
+    ...problems.self.map((id) => `${name(id)} is buying for themselves.`),
+    ...problems.outside.map((id) => `${name(id)} is buying for somebody who isn't taking part.`),
+  ];
+}
+
 async function renderExchange(req: Request, exchange: SecretSantaDoc, notice: Notice = {}): Promise<string> {
   const admin = isAdmin(req);
   const showAll = admin && (notice.showAll ?? req.query.all === "1");
@@ -234,6 +265,7 @@ async function renderExchange(req: Request, exchange: SecretSantaDoc, notice: No
     unassigned: admin ? unassignedIds(exchange).map((id) => personaFor(req, id)) : [],
     assignments: showAll ? assignments : {},
     warnings: showAll ? await ruleWarnings(req, exchange, assignments) : [],
+    issues: showAll ? assignmentIssues(req, exchange, assignments) : [],
     error: notice.error ?? null,
   });
 }

@@ -532,6 +532,25 @@
       }
       .link-btn:hover { color: var(--danger); }
 
+      /* The hand-edit table's own problems — a list that isn't a draw
+         yet. Distinct from .warning, which is for a pair an admin may
+         have picked deliberately. */
+      .santa-issues {
+        margin: 0 0 1rem;
+        padding: 0.7rem 0.9rem;
+        border: 1px solid #e8d4a8;
+        border-left: 4px solid var(--accent);
+        border-radius: var(--radius);
+        background: #fdf3df;
+        color: #7a4b00;
+        font-size: 0.88rem;
+      }
+      .santa-issues-head { display: block; margin-bottom: 0.3rem; }
+      .santa-issues ul { margin: 0; padding-left: 1.1rem; }
+      .santa-issues li { margin-top: 0.15rem; }
+      .santa-row.is-flagged { background: #fdf3df; border-radius: 8px; }
+      .santa-row.is-flagged select { border-color: var(--accent); }
+
       /* --- person page: one list for every kind of relationship --- */
       .rel-list { list-style: none; margin: 0; padding: 0; }
       .rel-row {

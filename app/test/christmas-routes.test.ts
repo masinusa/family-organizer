@@ -267,6 +267,89 @@ test("an empty note is refused", async (t) => {
   assert.equal(sent.mock.callCount(), 0);
 });
 
+/* ------------------------ problems in the table --------------------- */
+
+/** Ada and Cal both buy for Bea; nobody buys for Rae; Rae buys for nobody. */
+const tangled: SecretSantaDoc = {
+  ...exchange,
+  assignments: { ada: "bea", bea: "cal", cal: "bea" },
+};
+
+/**
+ * Just the rendered warning box. Both `.santa-issues` and the sentences
+ * the live script builds appear elsewhere in every page — in the
+ * stylesheet and in that script's own source — so a bare `match` on the
+ * whole page proves nothing. Same trap as `santa-table`.
+ */
+function issuesBlock(html: string): string {
+  return html.match(/<div class="santa-issues"[\s\S]*?<\/div>/)?.[0] ?? "";
+}
+
+test("the open table names every duplicate and everyone left out", async (t) => {
+  stubRepo(t);
+  t.mock.method(secretSantaRepo, "getExchange", async (year: number) => (year === 2026 ? tangled : null));
+  const block = issuesBlock((await get("ada", "/christmas/secret-santa/2026?all=1")).html);
+
+  assert.match(block, /Ada Admin and Cal Crane are both buying for Bea Bloom\./);
+  assert.match(block, /Nobody is buying for Rae Friend\./);
+  assert.match(block, /Rae Friend hasn&#39;t got anybody to buy for\./);
+  assert.match(block, /4 things to fix/);
+});
+
+test("a table that is a whole draw says nothing", async (t) => {
+  stubRepo(t);
+  const block = issuesBlock((await get("ada", "/christmas/secret-santa/2026?all=1")).html);
+  assert.match(block, /\shidden/);
+  assert.doesNotMatch(block, /<li>/);
+});
+
+test("an untouched table says so once, not twice per person", async (t) => {
+  stubRepo(t);
+  t.mock.method(secretSantaRepo, "getExchange", async () => ({ ...exchange, assignments: {} }));
+  const block = issuesBlock((await get("ada", "/christmas/secret-santa/2026?all=1")).html);
+  assert.match(block, /1 thing to fix/);
+  assert.equal(block.match(/<li>/g)?.length, 1);
+  assert.match(block, /Nobody&#39;s been given anybody to buy for yet\./);
+});
+
+test("a rejected save comes back listing every problem, not just the first", async (t) => {
+  const { saved } = stubRepo(t);
+  const res = await request("ada", "/christmas/secret-santa/2026/assignments", {
+    "to:ada": "bea", "to:bea": "cal", "to:cal": "bea", "to:rae": "",
+  });
+  assert.equal(res.status, 400);
+  assert.equal(saved.mock.callCount(), 0);
+  const block = issuesBlock(res.html);
+  assert.match(block, /Ada Admin and Cal Crane are both buying for Bea Bloom\./);
+  assert.match(block, /Nobody is buying for Rae Friend\./);
+});
+
+test("the live re-check script parses, and uses the same wording as the server", async (t) => {
+  stubRepo(t);
+  t.mock.method(secretSantaRepo, "getExchange", async (year: number) => (year === 2026 ? tangled : null));
+  const { html } = await get("ada", "/christmas/secret-santa/2026?all=1");
+  const script = html.match(/<script>([\s\S]*?)<\/script>/g)?.find((s) => s.includes("santa-issues")) ?? "";
+  assert.ok(script, "the table should carry its re-check script");
+
+  // Compiled, never run: a typo here would otherwise break the whole
+  // script silently, in a page no test opens in a browser.
+  assert.doesNotThrow(() => new Function(script.replace(/<\/?script>/g, "")));
+
+  // The sentences are built twice — here and in assignmentIssues() — so
+  // this fails if one side is reworded and the other isn't.
+  for (const phrase of ["Nobody is buying for ", " hasn't got anybody to buy for.", "Nobody's been given anybody to buy for yet.", " buying for "]) {
+    assert.ok(script.includes(phrase), `the script should say ${JSON.stringify(phrase)}`);
+  }
+});
+
+test("the problems are admin-only, like the rest of the open table", async (t) => {
+  stubRepo(t);
+  t.mock.method(secretSantaRepo, "getExchange", async (year: number) => (year === 2026 ? tangled : null));
+  const { html } = await get("bea", "/christmas/secret-santa/2026?all=1");
+  assert.equal(issuesBlock(html), "");
+  assert.doesNotMatch(html, /name="to:/);
+});
+
 /* --------------------------- who can join --------------------------- */
 
 function offered(html: string): string[] {
